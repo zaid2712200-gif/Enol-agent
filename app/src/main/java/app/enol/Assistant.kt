@@ -61,7 +61,7 @@ class Assistant(context: Context) {
         val last = ChatStore.messages.lastOrNull() ?: return
         if (last.fromUser || !(last.fromAi || last.retryable)) return
         val question = ChatStore.messages.lastOrNull { it.fromUser } ?: return
-        ChatStore.messages.removeAt(ChatStore.messages.lastIndex)
+        ChatStore.removeLast()
         askAi(hasArabic(question.text), onAnswer)
     }
 
