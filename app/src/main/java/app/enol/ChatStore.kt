@@ -19,24 +19,33 @@ data class ChatMessage(
     val isError: Boolean = false,
     val offerSwitch: Boolean = false,
     val fromAi: Boolean = false,
-    /** What the AI sees for this message (device actions are stored as CMD lines). */
     val history: String = text,
     val time: Long = System.currentTimeMillis(),
     val retryable: Boolean = false,
-    /** A problem worth showing under a successful reply, such as a provider fallback. */
     val note: String? = null,
 )
 
-/** In-memory chat shared by the app screen and the floating window. Main thread only. */
+data class ChatConversation(
+    val id: Long,
+    val title: String,
+    val updatedAt: Long,
+    val messages: List<ChatMessage>,
+)
+
+/** Main-thread chat state shared by the app screen and the floating window. */
 object ChatStore {
     val messages = mutableStateListOf<ChatMessage>()
-    var busy by mutableIntStateOf(0) // AI requests in flight
-    var retrying by mutableStateOf(false) // server busy, trying again
-    var level by mutableFloatStateOf(0f) // microphone loudness, 0..1
+    val conversations = mutableStateListOf<ChatConversation>()
+    var currentConversationId by mutableStateOf(0L)
+        private set
+    var busy by mutableIntStateOf(0)
+    var retrying by mutableStateOf(false)
+    var level by mutableFloatStateOf(0f)
     private var nextId = 0L
+    private var nextConversationId = 1L
     private var preferences: android.content.SharedPreferences? = null
 
-    var mood by mutableStateOf<Mood?>(null) // the character's short-lived reaction
+    var mood by mutableStateOf<Mood?>(null)
         private set
     private val main by lazy { Handler(Looper.getMainLooper()) }
     private val calm = Runnable { mood = null }
@@ -44,30 +53,132 @@ object ChatStore {
     fun initialize(context: Context) {
         if (preferences != null) return
         preferences = context.applicationContext.getSharedPreferences("enol_chat_history", Context.MODE_PRIVATE)
-        val raw = preferences?.getString("messages", null) ?: return
-        runCatching {
-            val array = JSONArray(raw)
-            for (i in 0 until array.length()) {
-                val item = array.getJSONObject(i)
-                messages.add(ChatMessage(
-                    id = item.optLong("id", i.toLong()), text = item.optString("text"),
-                    fromUser = item.optBoolean("fromUser"), isError = item.optBoolean("isError"),
-                    offerSwitch = item.optBoolean("offerSwitch"), fromAi = item.optBoolean("fromAi"),
-                    history = item.optString("history", item.optString("text")),
-                    time = item.optLong("time", System.currentTimeMillis()),
-                    retryable = item.optBoolean("retryable"),
-                    note = if (item.isNull("note")) null else item.optString("note")
-                ))
+        val raw = preferences?.getString("conversations", null)
+        if (!raw.isNullOrBlank()) {
+            runCatching {
+                val root = JSONObject(raw)
+                currentConversationId = root.optLong("current", 0L)
+                val array = root.getJSONArray("items")
+                for (i in 0 until array.length()) {
+                    val item = array.getJSONObject(i)
+                    val parsed = readMessages(item.optJSONArray("messages") ?: JSONArray())
+                    conversations.add(ChatConversation(
+                        item.optLong("id"), item.optString("title", "New chat"),
+                        item.optLong("updatedAt"), parsed
+                    ))
+                    nextId = maxOf(nextId, (parsed.maxOfOrNull { it.id } ?: -1L) + 1L)
+                }
+                nextConversationId = (conversations.maxOfOrNull { it.id } ?: 0L) + 1L
+                val selected = conversations.firstOrNull { it.id == currentConversationId }
+                    ?: conversations.firstOrNull()
+                if (selected != null) {
+                    currentConversationId = selected.id
+                    messages.addAll(selected.messages)
+                }
+            }.onFailure {
+                conversations.clear()
+                messages.clear()
+                preferences?.edit()?.remove("conversations")?.apply()
             }
-            nextId = (messages.maxOfOrNull { it.id } ?: -1L) + 1L
-        }.onFailure {
-            messages.clear()
-            preferences?.edit()?.remove("messages")?.apply()
+        } else {
+            // Migrate the single-chat format created by earlier ENOL builds.
+            val legacy = preferences?.getString("messages", null)
+            if (!legacy.isNullOrBlank()) {
+                runCatching {
+                    messages.addAll(readMessages(JSONArray(legacy)))
+                    currentConversationId = nextConversationId++
+                    snapshotCurrent()
+                    persist()
+                    preferences?.edit()?.remove("messages")?.apply()
+                }
+            }
         }
+    }
+
+    private fun readMessages(array: JSONArray): List<ChatMessage> =
+        (0 until array.length()).map { i ->
+            val item = array.getJSONObject(i)
+            ChatMessage(
+                id = item.optLong("id", i.toLong()), text = item.optString("text"),
+                fromUser = item.optBoolean("fromUser"), isError = item.optBoolean("isError"),
+                offerSwitch = item.optBoolean("offerSwitch"), fromAi = item.optBoolean("fromAi"),
+                history = item.optString("history", item.optString("text")),
+                time = item.optLong("time", System.currentTimeMillis()),
+                retryable = item.optBoolean("retryable"),
+                note = if (item.isNull("note")) null else item.optString("note")
+            )
+        }
+
+    private fun encodeMessages(list: List<ChatMessage>) = JSONArray().apply {
+        list.forEach { m ->
+            put(JSONObject().apply {
+                put("id", m.id); put("text", m.text); put("fromUser", m.fromUser)
+                put("isError", m.isError); put("offerSwitch", m.offerSwitch)
+                put("fromAi", m.fromAi); put("history", m.history); put("time", m.time)
+                put("retryable", m.retryable); put("note", m.note)
+            })
+        }
+    }
+
+    private fun snapshotCurrent() {
+        if (currentConversationId == 0L && messages.isEmpty()) return
+        val existing = conversations.indexOfFirst { it.id == currentConversationId }
+        val firstUser = messages.firstOrNull { it.fromUser }?.text.orEmpty()
+        val title = firstUser.replace("\\n", " ").take(36).ifBlank { "New chat" }
+        val item = ChatConversation(currentConversationId, title,
+            messages.lastOrNull()?.time ?: System.currentTimeMillis(), messages.toList())
+        if (existing >= 0) conversations[existing] = item else conversations.add(0, item)
+        conversations.sortByDescending { it.updatedAt }
+        while (conversations.size > 50) conversations.removeAt(conversations.lastIndex)
+    }
+
+    fun persist() {
+        snapshotCurrent()
+        val root = JSONObject().put("current", currentConversationId).put("items", JSONArray().apply {
+            conversations.forEach { c ->
+                put(JSONObject().put("id", c.id).put("title", c.title)
+                    .put("updatedAt", c.updatedAt).put("messages", encodeMessages(c.messages)))
+            }
+        })
+        preferences?.edit()?.putString("conversations", root.toString())?.apply()
+    }
+
+    fun newConversation() {
+        if (busy > 0) return
+        snapshotCurrent()
+        messages.clear()
+        currentConversationId = nextConversationId++
+        persist()
+    }
+
+    fun selectConversation(id: Long) {
+        if (busy > 0 || id == currentConversationId) return
+        snapshotCurrent()
+        val selected = conversations.firstOrNull { it.id == id } ?: return
+        messages.clear()
+        messages.addAll(selected.messages)
+        currentConversationId = id
+        persist()
+    }
+
+    fun deleteConversation(id: Long) {
+        if (busy > 0) return
+        conversations.removeAll { it.id == id }
+        if (id == currentConversationId) {
+            messages.clear()
+            currentConversationId = 0L
+            if (conversations.isNotEmpty()) {
+                val next = conversations.first()
+                currentConversationId = next.id
+                messages.addAll(next.messages)
+            } else currentConversationId = nextConversationId++
+        }
+        persist()
     }
 
     fun clear() {
         messages.clear()
+        if (currentConversationId == 0L) currentConversationId = nextConversationId++
         persist()
     }
 
@@ -76,19 +187,6 @@ object ChatStore {
             messages.removeAt(messages.lastIndex)
             persist()
         }
-    }
-
-    private fun persist() {
-        val array = JSONArray()
-        messages.forEach { m ->
-            array.put(JSONObject().apply {
-                put("id", m.id); put("text", m.text); put("fromUser", m.fromUser)
-                put("isError", m.isError); put("offerSwitch", m.offerSwitch)
-                put("fromAi", m.fromAi); put("history", m.history); put("time", m.time)
-                put("retryable", m.retryable); put("note", m.note)
-            })
-        }
-        preferences?.edit()?.putString("messages", array.toString())?.apply()
     }
 
     fun feel(reaction: Mood?) {
@@ -104,7 +202,6 @@ object ChatStore {
         fromAi: Boolean = false, history: String = text,
         retryable: Boolean = false, note: String? = null,
     ) {
-        // Never stack the same error twice in a row.
         val last = messages.lastOrNull()
         if (isError && last != null && last.isError && last.text == text) return
         add(ChatMessage(nextId++, text, false, isError, offerSwitch, fromAi, history, retryable = retryable, note = note))
