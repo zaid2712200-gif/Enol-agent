@@ -166,7 +166,7 @@ fun Field(
     val latin = value.isNotEmpty() && value.all { it.code < 128 }
     TextField(
         value = value, onValueChange = onChange,
-        modifier = modifier.border(1.dp, Hair, RoundedCornerShape(28.dp)),
+        modifier = modifier.border(1.dp, Blue.copy(alpha = .42f), RoundedCornerShape(28.dp)),
         leadingIcon = leading,
         placeholder = { Text(hint, color = Soft, fontSize = 15.sp, maxLines = 1) },
         textStyle = TextStyle(textDirection = if (latin) TextDirection.Ltr else TextDirection.Content,
@@ -177,7 +177,7 @@ fun Field(
         keyboardOptions = KeyboardOptions(imeAction = if (onSend != null) ImeAction.Send else ImeAction.Done),
         keyboardActions = KeyboardActions(onSend = { onSend?.invoke() }),
         colors = TextFieldDefaults.colors(
-            focusedContainerColor = Raised, unfocusedContainerColor = Raised,
+            focusedContainerColor = Color(0xFF0B294B), unfocusedContainerColor = Color(0xFF081A30),
             focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
             cursorColor = Sky))
 }
