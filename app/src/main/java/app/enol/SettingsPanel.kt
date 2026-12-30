@@ -71,7 +71,7 @@ fun SettingsPanel(
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Pill(if (arabic) "مشاركة التطبيق" else "Share app", glyph = Glyph.SHARE, onClick = onShare)
-            Pill(if (arabic) "مسح المحادثة" else "Clear chat") { ChatStore.messages.clear() }
+            Pill(if (arabic) "مسح المحادثة" else "Clear chat") { ChatStore.clear() }
         }
     }
 }
