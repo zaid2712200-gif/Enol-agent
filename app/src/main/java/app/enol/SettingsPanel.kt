@@ -45,6 +45,7 @@ fun SettingsPanel(
     Column(modifier.verticalScroll(rememberScrollState()).padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
         EmailCard(config, arabic)
+        ChatHistoryCard(arabic)
         AiCard(config, arabic)
         VoiceCard(config, arabic)
         BubbleCard(config, arabic, onBubbleChanged, onToggleBubble)
@@ -287,6 +288,38 @@ private fun AiCard(config: Config, arabic: Boolean) {
     }
 }
 
+@Composable
+private fun ChatHistoryCard(arabic: Boolean) {
+    fun t(ar: String, en: String) = if (arabic) ar else en
+    var refresh by remember { mutableIntStateOf(0) }
+    Card(t("المحادثات", "Chats")) {
+        Pill(t("محادثة جديدة +", "+ New chat"), active = true) {
+            ChatStore.newConversation()
+            refresh++
+        }
+        val chats = ChatStore.conversations.toList()
+        if (chats.isEmpty()) {
+            Text(t("ما في محادثات محفوظة لسه.", "No saved conversations yet."), color = Soft, fontSize = 13.sp)
+        } else {
+            chats.forEach { chat ->
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                    .clickable { ChatStore.selectConversation(chat.id); refresh++ }
+                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(chat.title, fontSize = 14.sp,
+                            color = if (chat.id == ChatStore.currentConversationId) Sky else Ink,
+                            fontWeight = if (chat.id == ChatStore.currentConversationId) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 1)
+                        Text(chat.messages.size.toString() + " " + t("رسالة", "messages"), color = Soft, fontSize = 11.sp)
+                    }
+                    Text(t("حذف", "Delete"), color = Bad, fontSize = 12.sp,
+                        modifier = Modifier.clickable { ChatStore.deleteConversation(chat.id); refresh++ }.padding(8.dp))
+                }
+            }
+        }
+    }
+}
 @Composable
 private fun LookCard(config: Config, arabic: Boolean) {
     fun t(ar: String, en: String) = if (arabic) ar else en
