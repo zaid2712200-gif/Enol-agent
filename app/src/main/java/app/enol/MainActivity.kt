@@ -277,7 +277,7 @@ class MainActivity : ComponentActivity() {
                         verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Emblem(state, Modifier.size(210.dp))
+                        HeroOrb(Modifier.size(250.dp))
                         Spacer(Modifier.height(26.dp))
                         Text(
                             t("أهلًا، أنا إينول", "Hello, I'm Enol"),
@@ -303,26 +303,38 @@ class MainActivity : ComponentActivity() {
             }
 
             val direction = LocalLayoutDirection.current
-            // The microphone stays on the right, as in the design.
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                Row(Modifier.fillMaxWidth().padding(12.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-                    Box(Modifier.weight(1f)) {
-                        CompositionLocalProvider(LocalLayoutDirection provides direction) {
-                            Field(input, { input = it }, t("اكتب رسالة", "Type a message"), Modifier.fillMaxWidth(),
-                                onSend = { send(input); input = "" },
-                                leading = { GlyphIcon(Glyph.KEYBOARD, Modifier.size(20.dp), Soft) })
+            // One calm glass composer, with the voice action integrated into the pill.
+            CompositionLocalProvider(LocalLayoutDirection provides direction) {
+                Box(
+                    Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 14.dp)
+                        .height(66.dp)
+                        .clip(RoundedCornerShape(36.dp))
+                        .background(Brush.verticalGradient(listOf(Color(0xFF071A36), Color(0xFF0B3264), Color(0xFF164B8D))))
+                        .border(1.dp, Color(0xFF6BB8FF).copy(alpha = .62f), RoundedCornerShape(36.dp))
+                ) {
+                    Field(
+                        input, { input = it }, t("اسأل أي شيء...", "Ask anything..."),
+                        Modifier.fillMaxSize().padding(end = 54.dp),
+                        singleLine = true,
+                        onSend = { if (input.isNotBlank()) { send(input); input = "" } },
+                        trailing = {
+                            AnimatedContent(targetState = input.isBlank(), label = "composer-action") { empty ->
+                                if (empty) Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+                                    Canvas(Modifier.size(26.dp).clickable(onClick = onMic)) {
+                                        val bars = 7
+                                        val step = size.width / bars
+                                        for (i in 0 until bars) {
+                                            val h = size.height * listOf(.35f,.65f,.9f,.55f,1f,.62f,.34f)[i]
+                                            drawLine(Color.White, Offset(step * (i + .5f), (size.height-h)/2),
+                                                Offset(step * (i + .5f), (size.height+h)/2), step * .13f, StrokeCap.Round)
+                                        }
+                                    }
+                                } else Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+                                    RoundButton("Send", size = 38.dp, draw = { sendIcon() }) { send(input); input = "" }
+                                }
+                            }
                         }
-                    }
-                    AnimatedContent(targetState = input.isBlank(), label = "button",
-                        transitionSpec = {
-                            if (!Look.animate) EnterTransition.None togetherWith ExitTransition.None
-                            else (scaleIn() + fadeIn()) togetherWith (scaleOut() + fadeOut())
-                        }) { empty ->
-                        if (empty) MicButton(state == VoiceState.LISTENING, onClick = onMic)
-                        else Box(Modifier.size(56.dp), contentAlignment = Alignment.Center) {
-                            RoundButton("Send", size = 50.dp, draw = { sendIcon() }) { send(input); input = "" }
-                        }
-                    }
+                    )
                 }
             }
         }
