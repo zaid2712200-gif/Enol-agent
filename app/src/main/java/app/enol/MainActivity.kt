@@ -35,6 +35,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -212,21 +213,12 @@ class MainActivity : ComponentActivity() {
     /** Name, orb and the settings button. */
     @Composable
     private fun ChatHeader(arabic: Boolean, onSettings: () -> Unit) {
-        Box(Modifier.fillMaxWidth().padding(8.dp, 8.dp)) {
-            Box(Modifier.align(AbsoluteAlignment.CenterRight)) {
+        // Keep the home screen quiet: settings stays available but never competes with the orb.
+        Box(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 14.dp)) {
+            Box(Modifier.align(Alignment.CenterEnd)) {
                 LineIcon(Glyph.GEAR, if (arabic) "الإعدادات" else "Settings", onSettings)
             }
-            Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (arabic) "إينول" else "Enol", fontWeight = FontWeight.Bold, fontSize = 24.sp)
-                    Spacer(Modifier.width(10.dp))
-                    OrbStill(Modifier.size(32.dp))
-                }
-                if (Look.showEmail && Look.email.isNotBlank())
-                    Text("\u2066${Look.email}\u2069", color = Soft, fontSize = 12.sp)
-            }
         }
-        Box(Modifier.fillMaxWidth().height(1.dp).background(Hair))
     }
 
     /** Back arrow, centered title and a divider. */
@@ -280,9 +272,23 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     enter = if (Look.animate) fadeIn() + scaleIn(initialScale = .8f) else EnterTransition.None,
                     exit = if (Look.animate) fadeOut() + scaleOut(targetScale = .6f) else ExitTransition.None) {
-                    Column(Modifier.fillMaxSize(), Arrangement.Center, Alignment.CenterHorizontally) {
-                        Emblem(state, Modifier.size(220.dp))
-                        Text(t("احكي، أنا سامعك", "Speak, I'm listening"), fontSize = 20.sp)
+                    Column(
+                        Modifier.fillMaxSize().padding(horizontal = 22.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Emblem(state, Modifier.size(210.dp))
+                        Spacer(Modifier.height(26.dp))
+                        Text(
+                            t("أهلًا، أنا إينول", "Hello, I'm Enol"),
+                            color = Soft, fontSize = 16.sp, fontWeight = FontWeight.Normal
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        Text(
+                            t("كيف أقدر أساعدك اليوم؟", "How can I help you today?"),
+                            color = Ink, fontSize = 29.sp, lineHeight = 37.sp,
+                            fontWeight = FontWeight.SemiBold, textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                        )
                     }
                 }
             }
