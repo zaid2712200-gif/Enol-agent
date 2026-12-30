@@ -160,7 +160,7 @@ fun TypingDots() {
 fun Field(
     value: String, onChange: (String) -> Unit, hint: String,
     modifier: Modifier = Modifier, secret: Boolean = false, singleLine: Boolean = false,
-    onSend: (() -> Unit)? = null, leading: (@Composable () -> Unit)? = null,
+    onSend: (() -> Unit)? = null, leading: (@Composable () -> Unit)? = null, trailing: (@Composable () -> Unit)? = null,
 ) {
     // Numbers, keys and model names read left to right even in the Arabic layout.
     val latin = value.isNotEmpty() && value.all { it.code < 128 }
@@ -168,6 +168,7 @@ fun Field(
         value = value, onValueChange = onChange,
         modifier = modifier.border(1.dp, Blue.copy(alpha = .42f), RoundedCornerShape(28.dp)),
         leadingIcon = leading,
+        trailingIcon = trailing,
         placeholder = { Text(hint, color = Soft, fontSize = 15.sp, maxLines = 1) },
         textStyle = TextStyle(textDirection = if (latin) TextDirection.Ltr else TextDirection.Content,
             fontSize = 16.sp),
