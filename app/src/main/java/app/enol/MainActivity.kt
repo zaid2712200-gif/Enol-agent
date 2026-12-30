@@ -83,6 +83,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val bars = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
+        ChatStore.initialize(this)
         config = Config(this)
         Look.load(config)
         voice = VoiceEngine(this, onState = { voiceState = it })
