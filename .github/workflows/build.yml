@@ -18,16 +18,6 @@ jobs:
         with:
           path: ~/.android/debug.keystore
           key: enol-debug-keystore-v1
-      - name: Add Higgsfield or Canva animations from anim/ (optional)
-        run: |
-          for s in idle come laugh sad angry listening speaking thinking; do
-            for e in gif webp; do
-              if [ -f "anim/enol_$s.$e" ]; then
-                cp "anim/enol_$s.$e" app/src/main/res/drawable-nodpi/
-                break
-              fi
-            done
-          done
       - name: Restore keystore
         env: { KS: "${{ secrets.KEYSTORE_BASE64 }}" }
         run: |

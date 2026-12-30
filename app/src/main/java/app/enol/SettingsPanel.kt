@@ -38,7 +38,8 @@ fun SettingsPanel(
     onVoiceLanguage: (Boolean) -> Unit,
     permissions: List<PermissionItem>,
     onBubbleChanged: () -> Unit,
-    onDone: () -> Unit,
+    onToggleBubble: () -> Unit,
+    onShare: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier.verticalScroll(rememberScrollState()).padding(14.dp),
@@ -46,7 +47,7 @@ fun SettingsPanel(
         EmailCard(config, arabic)
         AiCard(config, arabic)
         VoiceCard(config, arabic)
-        BubbleCard(config, arabic, onBubbleChanged)
+        BubbleCard(config, arabic, onBubbleChanged, onToggleBubble)
         LookCard(config, arabic)
 
         Card(if (arabic) "اللغة" else "Language") {
@@ -69,7 +70,7 @@ fun SettingsPanel(
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Pill(if (arabic) "رجوع للمحادثة" else "Back to chat", active = true, onClick = onDone)
+            Pill(if (arabic) "مشاركة التطبيق" else "Share app", glyph = Glyph.SHARE, onClick = onShare)
             Pill(if (arabic) "مسح المحادثة" else "Clear chat") { ChatStore.messages.clear() }
         }
     }
@@ -80,7 +81,7 @@ private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Un
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f), fontSize = 14.sp)
         Switch(checked = checked, onCheckedChange = onChange, colors = SwitchDefaults.colors(
-            checkedThumbColor = Color.White, checkedTrackColor = Electric,
+            checkedThumbColor = Color.White, checkedTrackColor = Blue,
             uncheckedThumbColor = Soft, uncheckedTrackColor = Raised, uncheckedBorderColor = Hair))
     }
 }
@@ -137,7 +138,7 @@ private fun VoiceCard(config: Config, arabic: Boolean) {
 }
 
 @Composable
-private fun BubbleCard(config: Config, arabic: Boolean, onChanged: () -> Unit) {
+private fun BubbleCard(config: Config, arabic: Boolean, onChanged: () -> Unit, onToggle: () -> Unit) {
     fun t(ar: String, en: String) = if (arabic) ar else en
     var enabled by remember { mutableStateOf(config.bubbleEnabled) }
     var wake by remember { mutableStateOf(config.wakeWord) }
@@ -154,6 +155,11 @@ private fun BubbleCard(config: Config, arabic: Boolean, onChanged: () -> Unit) {
             onChanged()
         }
         if (enabled) {
+            Pill(if (OverlayService.running) t("أخفِ الفقاعة", "Hide bubble") else t("أظهر الفقاعة", "Show bubble"),
+                active = OverlayService.running) {
+                onToggle()
+                wake = config.wakeWord
+            }
             SwitchRow(t("النداء بـ \"Enol come\"", "Wake with \"Enol come\""), wake) {
                 config.wakeWord = it
                 onChanged()
@@ -284,7 +290,6 @@ private fun AiCard(config: Config, arabic: Boolean) {
 @Composable
 private fun LookCard(config: Config, arabic: Boolean) {
     fun t(ar: String, en: String) = if (arabic) ar else en
-    val context = LocalContext.current
     val moods = Mood.entries
     var preview by remember { mutableStateOf(Mood.IDLE) }
     Card(t("المظهر والحركة", "Appearance & Motion")) {
@@ -293,20 +298,6 @@ private fun LookCard(config: Config, arabic: Boolean) {
         }
         Choice(moods.map { it.name.lowercase().replaceFirstChar(Char::uppercase) to (it == preview) }) {
             preview = moods[it]
-        }
-        Label(t("نمط العرض", "Style"))
-        Choice(listOf(t("Canvas 3D حي", "Live 3D") to !Look.external,
-            t("أصول Higgsfield / Canva", "Higgsfield / Canva") to Look.external)) {
-            config.externalArt = it == 1
-            Look.external = it == 1
-        }
-        if (Look.external) {
-            moods.forEach {
-                val found = artResource(context, it) != 0
-                Text("\u2066enol_${it.name.lowercase()}\u2069  " +
-                    if (found) t("موجود", "found") else t("غير موجود", "missing"),
-                    color = if (found) Good else Soft, fontSize = 13.sp)
-            }
         }
         SwitchRow(t("الحركة (أوقفها لتوفير البطارية)", "Motion (off saves battery)"), Look.motion) {
             config.motion = it

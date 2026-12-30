@@ -37,10 +37,6 @@ class Config(context: Context) {
         get() = prefs.getBoolean("motion", true)
         set(v) = prefs.edit().putBoolean("motion", v).apply()
 
-    var externalArt: Boolean
-        get() = prefs.getBoolean("external_art", false)
-        set(v) = prefs.edit().putBoolean("external_art", v).apply()
-
     var email: String
         get() = prefs.getString("email", "").orEmpty()
         set(v) = prefs.edit().putString("email", v).apply()
@@ -105,7 +101,6 @@ class Config(context: Context) {
 /** Visual preferences as Compose state, so every emblem updates at once. */
 object Look {
     var motion by mutableStateOf(true)
-    var external by mutableStateOf(false)
     var saver by mutableStateOf(false) // the phone's battery saver is on
 
     /** Animate only when the user wants motion and the battery allows it. */
@@ -118,7 +113,6 @@ object Look {
         email = config.email
         showEmail = config.showEmail
         motion = config.motion
-        external = config.externalArt
     }
 
     fun readBattery(context: Context) {

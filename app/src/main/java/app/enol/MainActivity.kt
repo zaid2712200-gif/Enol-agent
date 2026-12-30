@@ -33,9 +33,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -43,32 +41,34 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
-import androidx.compose.material3.DrawerValue
-import androidx.compose.material3.ModalDrawerSheet
-import androidx.compose.material3.ModalNavigationDrawer
-import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
-import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.viewinterop.AndroidView
+import android.media.AudioManager
+import android.view.Gravity
+import android.widget.FrameLayout
+import android.widget.VideoView
 import androidx.lifecycle.compose.LifecycleResumeEffect
+
+private enum class Page { HOME, CHAT, SETTINGS }
 
 class MainActivity : ComponentActivity() {
     private var voiceState by mutableStateOf(VoiceState.IDLE)
@@ -84,7 +84,11 @@ class MainActivity : ComponentActivity() {
         Look.load(config)
         voice = VoiceEngine(this, onState = { voiceState = it })
         assistant = Assistant(this)
-        setContent { Screen() }
+        val coldStart = savedInstanceState == null
+        setContent {
+            var intro by remember { mutableStateOf(coldStart && Look.motion) }
+            if (intro) Intro { intro = false } else Screen()
+        }
     }
 
     override fun onStop() {
@@ -105,7 +109,10 @@ class MainActivity : ComponentActivity() {
         var voiceArabic by remember { mutableStateOf(config.voiceArabic) }
         var mic by remember { mutableStateOf(micGranted()) }
         var overlay by remember { mutableStateOf(Settings.canDrawOverlays(this)) }
-        var settings by remember { mutableStateOf(false) }
+        var page by rememberSaveable { mutableStateOf(Page.HOME) }
+        var before by rememberSaveable { mutableStateOf(Page.HOME) } // where settings returns to
+        fun openSettings() { before = page; page = Page.SETTINGS }
+        val openedAt = rememberSaveable { System.currentTimeMillis() }
         var listenAfterGrant by remember { mutableStateOf(false) }
         fun t(ar: String, en: String) = if (arabic) ar else en
 
@@ -142,7 +149,8 @@ class MainActivity : ComponentActivity() {
                 OverlayService.running -> { config.wakeWord = false; stopService(service) }
                 // Started from a visible Activity, as a microphone service requires.
                 config.bubbleEnabled && mic && overlay -> startForegroundService(service)
-                else -> settings = true
+                !mic -> askPermissions()
+                !overlay -> askOverlay()
             }
         }
         /** Applies the bubble and wake switches to the service right away. */
@@ -159,106 +167,143 @@ class MainActivity : ComponentActivity() {
         }
         val state = if (voiceState == VoiceState.IDLE && ChatStore.busy > 0) VoiceState.THINKING else voiceState
 
+        val last = ChatStore.messages.lastOrNull()
+        // Errors and their retry buttons live in the chat.
+        LaunchedEffect(last?.id) {
+            if (page == Page.HOME && last != null && last.time >= openedAt &&
+                (last.isError || last.retryable || last.offerSwitch || last.note != null)) page = Page.CHAT
+        }
+
         EnolTheme(arabic) {
-            BackHandler(enabled = settings) { settings = false }
-            val drawer = rememberDrawerState(DrawerValue.Closed)
-            val scope = rememberCoroutineScope()
-            fun closeThen(action: () -> Unit) { scope.launch { drawer.close() }; action() }
-            BackHandler(enabled = drawer.isOpen) { closeThen {} }
-            val direction = LocalLayoutDirection.current
-            // The drawer opens from the left, as in the reference design.
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-            ModalNavigationDrawer(drawerState = drawer, drawerContent = {
-                ModalDrawerSheet(Modifier.width(300.dp), drawerContainerColor = Night) {
-                    Column(Modifier.fillMaxHeight().padding(20.dp)) {
-                        Text("Enol", fontSize = 30.sp, color = Ink)
-                        Spacer(Modifier.height(24.dp))
-                        DrawerRow(Glyph.CHAT, t("المحادثة", "Chat")) { closeThen { settings = false } }
-                        DrawerRow(Glyph.GEAR, t("الإعدادات", "Settings")) { closeThen { settings = true } }
-                        DrawerRow(Glyph.SHARE, t("مشاركة التطبيق مع الأصدقاء", "Share app")) {
-                            closeThen { shareApp(this@MainActivity, arabic) } }
-                        Spacer(Modifier.weight(1f))
-                        DrawerRow(Glyph.PLUS, t("محادثة جديدة", "New chat")) {
-                            closeThen { ChatStore.messages.clear(); settings = false } }
+            BackHandler(enabled = page != Page.HOME) {
+                page = if (page == Page.SETTINGS) before else Page.HOME
+            }
+            AnimatedContent(targetState = page, label = "screen",
+                modifier = Modifier.fillMaxSize().background(Night).safeDrawingPadding(),
+                transitionSpec = {
+                    if (!Look.animate) EnterTransition.None togetherWith ExitTransition.None
+                    else {
+                        // Deeper pages come in from the end side, which is the left in Arabic.
+                        val side = (if (targetState > initialState) 1 else -1) * (if (arabic) -1 else 1)
+                        (slideInHorizontally(tween(320, easing = FastOutSlowInEasing)) { side * it / 3 } +
+                            fadeIn(tween(260))) togetherWith
+                            (slideOutHorizontally(tween(320, easing = FastOutSlowInEasing)) { -side * it / 3 } +
+                                fadeOut(tween(180)))
                     }
-                }
-            }) {
-            CompositionLocalProvider(LocalLayoutDirection provides direction) {
-            Column(Modifier.fillMaxSize()
-                .background(Night)
-                .safeDrawingPadding()) {
-
-                // Menu stays on the left, next to the drawer.
-                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                Row(Modifier.fillMaxWidth().padding(10.dp, 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    LineIcon(Glyph.MENU, "Menu") { scope.launch { drawer.open() } }
-                    Spacer(Modifier.width(8.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("Enol", fontWeight = FontWeight.Bold, fontSize = 20.sp)
-                        val status = when {
-                            state == VoiceState.THINKING && ChatStore.retrying ->
-                                t("الخادم مشغول، بعيد المحاولة…", "Server busy, retrying…")
-                            state == VoiceState.LISTENING -> t("أستمع إليك…", "Listening…")
-                            state == VoiceState.THINKING -> t("أفكّر…", "Thinking…")
-                            state == VoiceState.SPEAKING -> t("بحكي…", "Speaking…")
-                            else -> t("جاهز", "Ready")
+                }) { shown ->
+                Column(Modifier.fillMaxSize()) {
+                    when (shown) {
+                        Page.HOME -> Home(state, arabic, openedAt, onMic = { tapMic() },
+                            onChat = { page = Page.CHAT }, onSettings = { openSettings() })
+                        Page.CHAT -> {
+                            Header(t("إينول", "Enol"), orb = true) { page = Page.HOME }
+                            Chat(state, arabic, onMic = { tapMic() }, onSwitch = {
+                                setVoice(!voiceArabic)
+                                if (mic) voice.listen()
+                            })
                         }
-                        AnimatedContent(targetState = status, label = "status",
-                            transitionSpec = {
-                                if (!Look.animate) EnterTransition.None togetherWith ExitTransition.None
-                                else (fadeIn(tween(200)) + slideInVertically { it }) togetherWith fadeOut(tween(120))
-                            }) { shown ->
-                            Text(shown, color = Sky, fontSize = 12.sp, maxLines = 1)
+                        Page.SETTINGS -> {
+                            Header(t("الإعدادات", "Settings"), orb = false) { page = before }
+                            SettingsPanel(config, arabic, voiceArabic,
+                                onUiLanguage = { config.uiArabic = it; arabic = it },
+                                onVoiceLanguage = { setVoice(it) },
+                                permissions = listOf(
+                                    PermissionItem(t("المايك والإشعارات", "Microphone & notifications"), mic) {
+                                        if (mic) appSettings() else askPermissions()
+                                    },
+                                    PermissionItem(t("الظهور فوق التطبيقات", "Display over other apps"), overlay) { askOverlay() },
+                                    PermissionItem(t("إعدادات التطبيق (البطارية / النوافذ المنبثقة)",
+                                        "App settings (battery / pop-ups)"), false) { appSettings() }),
+                                onBubbleChanged = { applyBubble() },
+                                onToggleBubble = { toggleBubble() },
+                                onShare = { shareApp(this@MainActivity, arabic) },
+                                modifier = Modifier.weight(1f).fillMaxWidth())
                         }
                     }
-                    Pill(t("الفقاعة", "Bubble"), active = OverlayService.running) { toggleBubble() }
-                    Spacer(Modifier.width(6.dp))
-                    LineIcon(Glyph.GEAR, "Settings") { settings = !settings }
                 }
-                }
-
-                if (Look.showEmail && Look.email.isNotBlank()) Text("\u2066${Look.email}\u2069", color = Soft,
-                    fontSize = 12.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
-
-                AnimatedContent(targetState = settings, label = "screen",
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                    transitionSpec = {
-                        if (!Look.animate) EnterTransition.None togetherWith ExitTransition.None
-                        else {
-                            // Settings comes in from the end side, which is the left in Arabic.
-                            val side = (if (targetState) 1 else -1) * (if (arabic) -1 else 1)
-                            (slideInHorizontally(tween(320, easing = FastOutSlowInEasing)) { side * it / 3 } +
-                                fadeIn(tween(260))) togetherWith
-                                (slideOutHorizontally(tween(320, easing = FastOutSlowInEasing)) { -side * it / 3 } +
-                                    fadeOut(tween(180)))
-                        }
-                    }) { showSettings ->
-                    if (showSettings) {
-                        SettingsPanel(config, arabic, voiceArabic,
-                            onUiLanguage = { config.uiArabic = it; arabic = it },
-                            onVoiceLanguage = { setVoice(it) },
-                            permissions = listOf(
-                                PermissionItem(t("المايك والإشعارات", "Microphone & notifications"), mic) {
-                                    if (mic) appSettings() else askPermissions()
-                                },
-                                PermissionItem(t("الظهور فوق التطبيقات", "Display over other apps"), overlay) { askOverlay() },
-                                PermissionItem(t("إعدادات التطبيق (البطارية / النوافذ المنبثقة)",
-                                    "App settings (battery / pop-ups)"), false) { appSettings() }),
-                            onBubbleChanged = { applyBubble() },
-                            onDone = { settings = false },
-                            modifier = Modifier.fillMaxSize())
-                    } else {
-                        Chat(state, arabic, onMic = { tapMic() }, onSwitch = {
-                            setVoice(!voiceArabic)
-                            if (mic) voice.listen()
-                        })
-                    }
-                }
-            }
-            }
-            }
             }
         }
+    }
+
+    /** The voice screen: name, orb, what is happening, and the three buttons. */
+    @Composable
+    private fun ColumnScope.Home(
+        state: VoiceState, arabic: Boolean, openedAt: Long,
+        onMic: () -> Unit, onChat: () -> Unit, onSettings: () -> Unit,
+    ) {
+        fun t(ar: String, en: String) = if (arabic) ar else en
+        Spacer(Modifier.height(24.dp))
+        Text(t("إينول", "Enol"), Modifier.align(Alignment.CenterHorizontally),
+            fontSize = 40.sp, fontWeight = FontWeight.Bold)
+        if (Look.showEmail && Look.email.isNotBlank()) Text("\u2066${Look.email}\u2069", color = Soft,
+            fontSize = 12.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Emblem(state, Modifier.size(minOf(maxWidth * .82f, maxHeight)))
+        }
+        val last = ChatStore.messages.lastOrNull()?.takeIf { it.time >= openedAt }
+        val caption = when {
+            state == VoiceState.LISTENING -> null
+            state == VoiceState.THINKING ->
+                if (ChatStore.retrying) t("الخادم مشغول، بعيد المحاولة…", "Server busy, retrying…")
+                else t("أفكّر…", "Thinking…")
+            else -> last?.takeIf { !it.fromUser }?.text
+        } ?: t("احكي، أنا سامعك", "Speak, I'm listening")
+        // Tapping the reply opens the whole conversation.
+        Text(ltrNumbers(caption), Modifier.fillMaxWidth().heightIn(min = 72.dp)
+            .clickable(enabled = last != null, onClick = onChat).padding(horizontal = 28.dp),
+            fontSize = 20.sp, lineHeight = 30.sp, textAlign = TextAlign.Center,
+            maxLines = 4, overflow = TextOverflow.Ellipsis,
+            style = TextStyle(textDirection = TextDirection.Content))
+        Spacer(Modifier.height(20.dp))
+        // Same places in both languages, as in the design.
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            Row(Modifier.fillMaxWidth().padding(bottom = 24.dp),
+                Arrangement.spacedBy(32.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
+                DarkButton(Glyph.KEYBOARD, t("اكتب", "Type"), onChat)
+                MicButton(state == VoiceState.LISTENING, size = 84.dp, onClick = onMic)
+                DarkButton(Glyph.GEAR, t("الإعدادات", "Settings"), onSettings)
+            }
+        }
+    }
+
+    /** Back arrow, centered title and a divider. */
+    @Composable
+    private fun Header(title: String, orb: Boolean, onBack: () -> Unit) {
+        Box(Modifier.fillMaxWidth().padding(8.dp, 8.dp)) {
+            Box(Modifier.align(AbsoluteAlignment.CenterLeft)) {
+                LineIcon(Glyph.BACK, "Back", onBack)
+            }
+            Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically) {
+                Text(title, fontWeight = FontWeight.Bold, fontSize = 24.sp)
+                if (orb) {
+                    Spacer(Modifier.width(10.dp))
+                    OrbStill(Modifier.size(32.dp))
+                }
+            }
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Hair))
+    }
+
+    /** The name animation, once per launch; a tap skips it. */
+    @Composable
+    private fun Intro(onDone: () -> Unit) {
+        AndroidView(
+            factory = { context ->
+                FrameLayout(context).apply {
+                    setBackgroundColor(android.graphics.Color.BLACK)
+                    val video = VideoView(context).apply {
+                        setAudioFocusRequest(AudioManager.AUDIOFOCUS_NONE) // never pauses the user's music
+                        setVideoURI(Uri.parse("android.resource://${context.packageName}/${R.raw.enol_intro}"))
+                        setOnCompletionListener { onDone() }
+                        setOnErrorListener { _, _, _ -> onDone(); true }
+                        start()
+                    }
+                    addView(video, FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+                    setOnClickListener { onDone() }
+                }
+            },
+            modifier = Modifier.fillMaxSize())
     }
 
     @Composable
@@ -268,7 +313,7 @@ class MainActivity : ComponentActivity() {
         fun send(text: String) = assistant.submit(text)
 
         Column(Modifier.fillMaxSize()) {
-            Messages(state, arabic, Modifier.weight(1f).fillMaxWidth(), onSwitch,
+            Messages(arabic, Modifier.weight(1f).fillMaxWidth(), onSwitch,
                 onRegenerate = { assistant.regenerate() }, onMic = onMic)
 
             AnimatedVisibility(visible = state == VoiceState.LISTENING,
@@ -277,17 +322,26 @@ class MainActivity : ComponentActivity() {
                 VoiceWave(Modifier.padding(horizontal = 24.dp, vertical = 4.dp))
             }
 
-            Row(Modifier.fillMaxWidth().padding(10.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
-                Field(input, { input = it }, t("اكتب أو اسأل…", "Type or ask…"), Modifier.weight(1f),
-                    onSend = { send(input); input = "" })
-                AnimatedContent(targetState = input.isBlank(), label = "button",
-                    transitionSpec = {
-                        if (!Look.animate) EnterTransition.None togetherWith ExitTransition.None
-                        else (scaleIn() + fadeIn()) togetherWith (scaleOut() + fadeOut())
-                    }) { empty ->
-                    if (empty) MicButton(state == VoiceState.LISTENING, onMic)
-                    else Box(Modifier.size(58.dp), contentAlignment = Alignment.Center) {
-                        RoundButton("Send", draw = { sendIcon() }) { send(input); input = "" }
+            val direction = LocalLayoutDirection.current
+            // The microphone stays on the right, as in the design.
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Row(Modifier.fillMaxWidth().padding(12.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) {
+                        CompositionLocalProvider(LocalLayoutDirection provides direction) {
+                            Field(input, { input = it }, t("اكتب رسالة", "Type a message"), Modifier.fillMaxWidth(),
+                                onSend = { send(input); input = "" },
+                                leading = { GlyphIcon(Glyph.KEYBOARD, Modifier.size(20.dp), Soft) })
+                        }
+                    }
+                    AnimatedContent(targetState = input.isBlank(), label = "button",
+                        transitionSpec = {
+                            if (!Look.animate) EnterTransition.None togetherWith ExitTransition.None
+                            else (scaleIn() + fadeIn()) togetherWith (scaleOut() + fadeOut())
+                        }) { empty ->
+                        if (empty) MicButton(state == VoiceState.LISTENING, onClick = onMic)
+                        else Box(Modifier.size(56.dp), contentAlignment = Alignment.Center) {
+                            RoundButton("Send", size = 50.dp, draw = { sendIcon() }) { send(input); input = "" }
+                        }
                     }
                 }
             }
@@ -298,7 +352,7 @@ class MainActivity : ComponentActivity() {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Messages(
-    state: VoiceState, arabic: Boolean, modifier: Modifier,
+    arabic: Boolean, modifier: Modifier,
     onSwitch: () -> Unit, onRegenerate: () -> Unit, onMic: () -> Unit,
 ) {
     val list = rememberLazyListState()
@@ -311,31 +365,14 @@ private fun Messages(
             if (Look.animate) list.animateScrollToItem(target) else list.scrollToItem(target)
         }
     }
-    if (messages.isEmpty()) {
-        // Scrolls and shrinks instead of squashing when the keyboard takes half the screen.
-        Column(modifier.verticalScroll(rememberScrollState()).padding(24.dp),
-            Arrangement.Center, Alignment.CenterHorizontally) {
-            Emblem(state, Modifier.size(if (keyboard) 110.dp else 220.dp))
-            Spacer(Modifier.height(16.dp))
-            val morning = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) < 12
-            Text(if (arabic) (if (morning) "صباح الخير" else "مساء الخير") else (if (morning) "Good morning" else "Good evening"),
-                fontSize = 24.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-            Text(if (arabic) "افتح أي تطبيق، اسأل، أو تكلّم" else "Open any app, ask, or speak",
-                color = Soft, textAlign = TextAlign.Center)
-            Spacer(Modifier.height(16.dp))
-            val context = LocalContext.current
-            Pill(if (arabic) "مشاركة التطبيق" else "Share app", glyph = Glyph.SHARE) { shareApp(context, arabic) }
-        }
-        return
-    }
     LazyColumn(modifier, list, contentPadding = PaddingValues(14.dp, 10.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
         items(messages, key = { it.id }) {
             MessageRow(it, arabic, last = it.id == messages.lastOrNull()?.id, onSwitch, onRegenerate, onMic)
         }
         if (ChatStore.busy > 0) item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Emblem(VoiceState.THINKING, Modifier.size(44.dp))
+            Row(Modifier.fillMaxWidth(), Arrangement.Absolute.Left, Alignment.CenterVertically) {
+                OrbStill(Modifier.size(32.dp))
                 Spacer(Modifier.width(8.dp))
                 TypingDots()
                 if (ChatStore.retrying) {
@@ -354,8 +391,8 @@ private fun MessageRow(
 ) {
     val context = LocalContext.current
     val mine = message.fromUser
-    val shape = if (mine) RoundedCornerShape(22.dp, 22.dp, 6.dp, 22.dp)
-        else RoundedCornerShape(22.dp, 22.dp, 22.dp, 6.dp)
+    val shape = RoundedCornerShape(20.dp)
+    val direction = LocalLayoutDirection.current
     // Only new messages slide in; scrolling back doesn't replay it.
     val appear = remember(message.id) {
         Animatable(if (Look.animate && System.currentTimeMillis() - message.time < 800) 0f else 1f)
@@ -363,6 +400,8 @@ private fun MessageRow(
     LaunchedEffect(message.id) {
         appear.animateTo(1f, spring(dampingRatio = .7f, stiffness = Spring.StiffnessMediumLow))
     }
+    // Sides are fixed: you on the right, Enol on the left.
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
     Row(Modifier.fillMaxWidth().graphicsLayer {
         val v = appear.value
         alpha = v.coerceIn(0f, 1f)
@@ -370,25 +409,23 @@ private fun MessageRow(
         scaleX = .86f + .14f * v
         scaleY = .86f + .14f * v
         // Grow from the side the bubble sits on.
-        transformOrigin = TransformOrigin(if (mine != arabic) 1f else 0f, 1f)
-    }, if (mine) Arrangement.End else Arrangement.Start, Alignment.Bottom) {
+        transformOrigin = TransformOrigin(if (mine) 1f else 0f, 1f)
+    }, if (mine) Arrangement.End else Arrangement.Start, Alignment.Top) {
         if (!mine) {
-            // A still image keeps long chats smooth.
-            Image(painterResource(R.drawable.enol_art), contentDescription = null, modifier = Modifier.size(30.dp))
-            Spacer(Modifier.width(6.dp))
+            OrbStill(Modifier.size(32.dp))
+            Spacer(Modifier.width(10.dp))
         }
+        CompositionLocalProvider(LocalLayoutDirection provides direction) {
         Column(Modifier.widthIn(max = 290.dp)) {
             SelectionContainer {
-                Text(ltrNumbers(message.text), fontSize = 16.sp, lineHeight = 25.sp,
+                // Your words sit in a blue bubble; Enol's are plain text.
+                Text(ltrNumbers(message.text), fontSize = 17.sp, lineHeight = 26.sp,
                     style = TextStyle(textDirection = TextDirection.Content),
-                    modifier = Modifier.clip(shape)
-                        .background(if (mine) Raised else Panel)
-                        .then(when {
-                            message.isError -> Modifier.border(1.dp, Bad.copy(alpha = .55f), shape)
-                            mine -> Modifier.border(1.dp, NeonEdge, shape)
-                            else -> Modifier.border(1.dp, Hair, shape)
-                        })
-                        .padding(16.dp, 11.dp))
+                    modifier = when {
+                        mine -> Modifier.clip(shape).background(Blue).padding(16.dp, 11.dp)
+                        message.isError -> Modifier.border(1.dp, Bad.copy(alpha = .55f), shape).padding(14.dp, 10.dp)
+                        else -> Modifier.padding(vertical = 3.dp)
+                    })
             }
             message.note?.let {
                 Text(it, color = Bad, fontSize = 12.sp, modifier = Modifier.padding(6.dp, 4.dp))
@@ -411,6 +448,8 @@ private fun MessageRow(
                 Pill(if (arabic) "بدّل لغة المايك" else "Switch mic language", onClick = onSwitch)
             }
         }
+        }
+    }
     }
 }
 
@@ -421,15 +460,5 @@ private fun Action(glyph: Glyph, label: String, onClick: () -> Unit) {
         GlyphIcon(glyph, Modifier.size(12.dp), Soft)
         Spacer(Modifier.width(4.dp))
         Text(label, color = Soft, fontSize = 12.sp)
-    }
-}
-
-@Composable
-private fun DrawerRow(glyph: Glyph, label: String, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick).padding(vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        LineIcon(glyph)
-        Spacer(Modifier.width(12.dp))
-        Text(label, fontSize = 16.sp, color = Ink)
     }
 }

@@ -31,7 +31,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -55,15 +54,13 @@ val Night = Color(0xFF000000) // pure AMOLED black
 val Panel = Color(0xFF0F0F12)
 val Raised = Color(0xFF16161B)
 val Hair = Color(0xFF24242C)
-val Electric = Color(0xFF6D4AFF)
-val Sky = Color(0xFF38BDF8)
-val Violet = Color(0xFF8B5CF6)
+val Blue = Color(0xFF1877FF)
+val Sky = Color(0xFF4DA3FF)
 val Soft = Color(0xFFA1A1AE)
 val Ink = Color(0xFFF4F5FA)
 val Good = Color(0xFF4ADE80)
 val Bad = Color(0xFFFB7185)
-val Neon = Brush.linearGradient(listOf(Violet, Sky))
-val NeonEdge = Brush.linearGradient(listOf(Sky.copy(alpha = .7f), Violet.copy(alpha = .55f)))
+val Edge = Blue.copy(alpha = .7f)
 
 /** Flat charcoal card with a hairline border. */
 fun Modifier.glass(radius: Dp = 22.dp, fill: Color = Panel): Modifier {
@@ -74,7 +71,7 @@ fun Modifier.glass(radius: Dp = 22.dp, fill: Color = Panel): Modifier {
 @Composable
 fun EnolTheme(arabic: Boolean, content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = darkColorScheme(
-        primary = Sky, secondary = Violet, background = Night, surface = Panel,
+        primary = Sky, secondary = Blue, background = Night, surface = Panel,
         onPrimary = Night, onBackground = Ink, onSurface = Ink)) {
         CompositionLocalProvider(
             LocalLayoutDirection provides if (arabic) LayoutDirection.Rtl else LayoutDirection.Ltr,
@@ -99,7 +96,7 @@ fun Pill(label: String, active: Boolean = false, glyph: Glyph? = null, onClick: 
     Row(Modifier
         .clip(shape)
         .background(if (active) Raised else Panel)
-        .then(if (active) Modifier.border(1.dp, NeonEdge, shape) else Modifier.border(1.dp, Hair, shape))
+        .then(if (active) Modifier.border(1.dp, Edge, shape) else Modifier.border(1.dp, Hair, shape))
         .clickable(onClick = onClick)
         .padding(horizontal = 14.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically) {
@@ -117,15 +114,15 @@ fun RoundButton(
     draw: DrawScope.() -> Unit, onClick: () -> Unit,
 ) {
     Canvas(Modifier.size(size).alpha(if (enabled) 1f else .35f).clip(CircleShape)
-        .background(Neon)
+        .background(Blue)
         .clickable(enabled = enabled, onClick = onClick)
         .semantics { contentDescription = name }, draw)
 }
 
 /** Microphone with expanding waves that follow the voice while listening. */
 @Composable
-fun MicButton(listening: Boolean, onClick: () -> Unit) {
-    Box(Modifier.size(58.dp), contentAlignment = Alignment.Center) {
+fun MicButton(listening: Boolean, size: Dp = 56.dp, onClick: () -> Unit) {
+    Box(Modifier.size(size), contentAlignment = Alignment.Center) {
         if (listening && Look.animate) {
             val wave = rememberInfiniteTransition(label = "mic").animateFloat(
                 0f, 1f, infiniteRepeatable(tween(1100)), label = "wave")
@@ -133,11 +130,11 @@ fun MicButton(listening: Boolean, onClick: () -> Unit) {
                 for (i in 0..1) {
                     val grow = (wave.value + i * .5f) % 1f
                     drawCircle(Sky.copy(alpha = (1f - grow) * .6f),
-                        size.minDimension * (.4f + .25f * grow + .15f * ChatStore.level))
+                        this.size.minDimension * (.4f + .25f * grow + .15f * ChatStore.level))
                 }
             }
         }
-        RoundButton("Mic", draw = { if (listening) stopIcon() else micIcon() }, onClick = onClick)
+        RoundButton("Mic", size = size * .9f, draw = { if (listening) stopIcon() else micIcon() }, onClick = onClick)
     }
 }
 
@@ -163,17 +160,18 @@ fun TypingDots() {
 fun Field(
     value: String, onChange: (String) -> Unit, hint: String,
     modifier: Modifier = Modifier, secret: Boolean = false, singleLine: Boolean = false,
-    onSend: (() -> Unit)? = null,
+    onSend: (() -> Unit)? = null, leading: (@Composable () -> Unit)? = null,
 ) {
     // Numbers, keys and model names read left to right even in the Arabic layout.
     val latin = value.isNotEmpty() && value.all { it.code < 128 }
     TextField(
         value = value, onValueChange = onChange,
-        modifier = modifier.border(1.dp, Hair, RoundedCornerShape(22.dp)),
+        modifier = modifier.border(1.dp, Hair, RoundedCornerShape(28.dp)),
+        leadingIcon = leading,
         placeholder = { Text(hint, color = Soft, fontSize = 15.sp, maxLines = 1) },
         textStyle = TextStyle(textDirection = if (latin) TextDirection.Ltr else TextDirection.Content,
             fontSize = 16.sp),
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(28.dp),
         singleLine = singleLine || secret, maxLines = if (singleLine || secret) 1 else 4,
         visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
         keyboardOptions = KeyboardOptions(imeAction = if (onSend != null) ImeAction.Send else ImeAction.Done),
@@ -198,7 +196,7 @@ fun VoiceWave(modifier: Modifier = Modifier) {
             val wiggle = abs(sin(phase.value + i * .55f))
             val tall = size.height * (.1f + wiggle * (.15f + .75f * loud))
             val x = step * (i + .5f)
-            drawLine(if (i % 2 == 0) Sky else Violet, Offset(x, center.y - tall / 2),
+            drawLine(if (i % 2 == 0) Sky else Blue, Offset(x, center.y - tall / 2),
                 Offset(x, center.y + tall / 2), step * .32f, StrokeCap.Round)
         }
     }
@@ -207,9 +205,10 @@ fun VoiceWave(modifier: Modifier = Modifier) {
 fun DrawScope.micIcon() {
     val w = size.width
     val line = Stroke(w * .055f, cap = StrokeCap.Round)
-    drawRoundRect(Color.White, Offset(w * .41f, w * .24f), Size(w * .18f, w * .32f), CornerRadius(w * .09f))
+    drawRoundRect(Color.White, Offset(w * .4f, w * .23f), Size(w * .2f, w * .35f), CornerRadius(w * .1f))
     drawArc(Color.White, 0f, 180f, false, Offset(w * .32f, w * .32f), Size(w * .36f, w * .34f), style = line)
     drawLine(Color.White, Offset(w * .5f, w * .67f), Offset(w * .5f, w * .76f), w * .055f, StrokeCap.Round)
+    drawLine(Color.White, Offset(w * .4f, w * .76f), Offset(w * .6f, w * .76f), w * .055f, StrokeCap.Round)
 }
 
 fun DrawScope.stopIcon() {
@@ -227,9 +226,9 @@ fun DrawScope.sendIcon() {
     drawPath(arrow, Color.White)
 }
 
-enum class Glyph { MENU, GEAR, SHARE, PLUS, CHAT, COPY, RETRY, CLOSE, MINIMIZE, EXPAND, CHECK }
+enum class Glyph { GEAR, KEYBOARD, BACK, SHARE, COPY, RETRY, CLOSE, MINIMIZE, EXPAND, CHECK }
 
-/** Thin outline icons on a unit square. */
+/** Simple icons on a unit square. */
 @Composable
 fun GlyphIcon(glyph: Glyph, modifier: Modifier, color: Color = Ink, name: String = "") {
     Canvas(modifier.semantics { contentDescription = name }) {
@@ -239,13 +238,24 @@ fun GlyphIcon(glyph: Glyph, modifier: Modifier, color: Color = Ink, name: String
             drawLine(color, Offset(w * a, w * b), Offset(w * c, w * d), pen.width, StrokeCap.Round)
         fun ring(x: Float, y: Float, r: Float) = drawCircle(color, w * r, Offset(w * x, w * y), style = pen)
         when (glyph) {
-            Glyph.MENU -> { line(.05f, .32f, .9f, .32f); line(.05f, .68f, .6f, .68f) }
-            Glyph.GEAR -> { ring(.5f, .5f, .15f); ring(.5f, .5f, .33f)
-                line(.5f, 0f, .5f, .15f); line(.5f, .85f, .5f, 1f); line(0f, .5f, .15f, .5f); line(.85f, .5f, 1f, .5f) }
+            Glyph.GEAR -> {
+                drawCircle(color, w * .25f, style = Stroke(w * .2f))
+                for (i in 0 until 8) {
+                    val angle = i * 0.7853982f
+                    val out = Offset(kotlin.math.cos(angle), sin(angle))
+                    drawLine(color, center + out * (w * .3f), center + out * (w * .46f), w * .18f)
+                }
+            }
+            Glyph.KEYBOARD -> {
+                drawRoundRect(color, Offset(0f, w * .2f), Size(w, w * .62f), CornerRadius(w * .1f),
+                    style = Stroke(w * .08f))
+                for (row in 0..1) for (key in 0..3)
+                    drawCircle(color, w * .055f, Offset(w * (.2f + .2f * key), w * (.38f + .14f * row)))
+                line(.3f, .68f, .7f, .68f)
+            }
+            Glyph.BACK -> { line(.65f, .15f, .3f, .5f); line(.3f, .5f, .65f, .85f) }
             Glyph.SHARE -> { ring(.8f, .15f, .13f); ring(.2f, .5f, .13f); ring(.8f, .85f, .13f)
                 line(.32f, .43f, .68f, .22f); line(.32f, .57f, .68f, .78f) }
-            Glyph.PLUS -> { line(.5f, .1f, .5f, .9f); line(.1f, .5f, .9f, .5f) }
-            Glyph.CHAT -> { ring(.5f, .47f, .42f); line(.2f, .77f, .1f, .95f); line(.1f, .95f, .38f, .87f) }
             Glyph.COPY -> {
                 drawRoundRect(color, Offset(w * .32f, w * .32f), Size(w * .58f, w * .58f), CornerRadius(w * .1f), style = pen)
                 line(.1f, .68f, .1f, .1f); line(.1f, .1f, .68f, .1f)
@@ -264,10 +274,8 @@ fun GlyphIcon(glyph: Glyph, modifier: Modifier, color: Color = Ink, name: String
 
 /** A glyph sized as a touch target. */
 @Composable
-fun LineIcon(glyph: Glyph, name: String = "", onClick: (() -> Unit)? = null) {
-    var m: Modifier = Modifier.size(42.dp).clip(CircleShape)
-    if (onClick != null) m = m.clickable(onClick = onClick)
-    Box(m, contentAlignment = Alignment.Center) { GlyphIcon(glyph, Modifier.size(20.dp), name = name) }
+fun LineIcon(glyph: Glyph, name: String = "", onClick: () -> Unit) {
+    Box(Modifier.size(42.dp).clip(CircleShape).clickable(onClick = onClick), contentAlignment = Alignment.Center) { GlyphIcon(glyph, Modifier.size(20.dp), name = name) }
 }
 
 /** Shares the latest GitHub Release link, which the CI build writes into the app. */
@@ -281,4 +289,13 @@ fun shareApp(context: Context, arabic: Boolean) {
     val send = Intent(Intent.ACTION_SEND).setType("text/plain")
         .putExtra(Intent.EXTRA_TEXT, (if (arabic) "جرّب مساعد Enol الذكي" else "Try the Enol assistant") + "\n" + url)
     context.startActivity(Intent.createChooser(send, if (arabic) "مشاركة Enol" else "Share Enol"))
+}
+
+/** The dark round buttons beside the microphone. */
+@Composable
+fun DarkButton(glyph: Glyph, name: String, onClick: () -> Unit) {
+    Box(Modifier.size(56.dp).clip(CircleShape).background(Raised).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center) {
+        GlyphIcon(glyph, Modifier.size(24.dp), Soft, name)
+    }
 }
