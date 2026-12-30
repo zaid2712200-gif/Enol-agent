@@ -56,11 +56,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.viewinterop.AndroidView
 import android.media.AudioManager
 import android.view.Gravity
@@ -68,7 +66,7 @@ import android.widget.FrameLayout
 import android.widget.VideoView
 import androidx.lifecycle.compose.LifecycleResumeEffect
 
-private enum class Page { HOME, CHAT, SETTINGS }
+private enum class Page { CHAT, SETTINGS }
 
 class MainActivity : ComponentActivity() {
     private var voiceState by mutableStateOf(VoiceState.IDLE)
@@ -109,10 +107,7 @@ class MainActivity : ComponentActivity() {
         var voiceArabic by remember { mutableStateOf(config.voiceArabic) }
         var mic by remember { mutableStateOf(micGranted()) }
         var overlay by remember { mutableStateOf(Settings.canDrawOverlays(this)) }
-        var page by rememberSaveable { mutableStateOf(Page.HOME) }
-        var before by rememberSaveable { mutableStateOf(Page.HOME) } // where settings returns to
-        fun openSettings() { before = page; page = Page.SETTINGS }
-        val openedAt = rememberSaveable { System.currentTimeMillis() }
+        var page by rememberSaveable { mutableStateOf(Page.CHAT) }
         var listenAfterGrant by remember { mutableStateOf(false) }
         fun t(ar: String, en: String) = if (arabic) ar else en
 
@@ -167,17 +162,8 @@ class MainActivity : ComponentActivity() {
         }
         val state = if (voiceState == VoiceState.IDLE && ChatStore.busy > 0) VoiceState.THINKING else voiceState
 
-        val last = ChatStore.messages.lastOrNull()
-        // Errors and their retry buttons live in the chat.
-        LaunchedEffect(last?.id) {
-            if (page == Page.HOME && last != null && last.time >= openedAt &&
-                (last.isError || last.retryable || last.offerSwitch || last.note != null)) page = Page.CHAT
-        }
-
         EnolTheme(arabic) {
-            BackHandler(enabled = page != Page.HOME) {
-                page = if (page == Page.SETTINGS) before else Page.HOME
-            }
+            BackHandler(enabled = page == Page.SETTINGS) { page = Page.CHAT }
             AnimatedContent(targetState = page, label = "screen",
                 modifier = Modifier.fillMaxSize().background(Night).safeDrawingPadding(),
                 transitionSpec = {
@@ -193,17 +179,15 @@ class MainActivity : ComponentActivity() {
                 }) { shown ->
                 Column(Modifier.fillMaxSize()) {
                     when (shown) {
-                        Page.HOME -> Home(state, arabic, openedAt, onMic = { tapMic() },
-                            onChat = { page = Page.CHAT }, onSettings = { openSettings() })
                         Page.CHAT -> {
-                            Header(t("إينول", "Enol"), orb = true) { page = Page.HOME }
+                            ChatHeader(arabic) { page = Page.SETTINGS }
                             Chat(state, arabic, onMic = { tapMic() }, onSwitch = {
                                 setVoice(!voiceArabic)
                                 if (mic) voice.listen()
                             })
                         }
                         Page.SETTINGS -> {
-                            Header(t("الإعدادات", "Settings"), orb = false) { page = before }
+                            Header(t("الإعدادات", "Settings")) { page = Page.CHAT }
                             SettingsPanel(config, arabic, voiceArabic,
                                 onUiLanguage = { config.uiArabic = it; arabic = it },
                                 onVoiceLanguage = { setVoice(it) },
@@ -225,61 +209,34 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** The voice screen: name, orb, what is happening, and the three buttons. */
+    /** Name, orb and the settings button. */
     @Composable
-    private fun ColumnScope.Home(
-        state: VoiceState, arabic: Boolean, openedAt: Long,
-        onMic: () -> Unit, onChat: () -> Unit, onSettings: () -> Unit,
-    ) {
-        fun t(ar: String, en: String) = if (arabic) ar else en
-        Spacer(Modifier.height(24.dp))
-        Text(t("إينول", "Enol"), Modifier.align(Alignment.CenterHorizontally),
-            fontSize = 40.sp, fontWeight = FontWeight.Bold)
-        if (Look.showEmail && Look.email.isNotBlank()) Text("\u2066${Look.email}\u2069", color = Soft,
-            fontSize = 12.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            Emblem(state, Modifier.size(minOf(maxWidth * .82f, maxHeight)))
-        }
-        val last = ChatStore.messages.lastOrNull()?.takeIf { it.time >= openedAt }
-        val caption = when {
-            state == VoiceState.LISTENING -> null
-            state == VoiceState.THINKING ->
-                if (ChatStore.retrying) t("الخادم مشغول، بعيد المحاولة…", "Server busy, retrying…")
-                else t("أفكّر…", "Thinking…")
-            else -> last?.takeIf { !it.fromUser }?.text
-        } ?: t("احكي، أنا سامعك", "Speak, I'm listening")
-        // Tapping the reply opens the whole conversation.
-        Text(ltrNumbers(caption), Modifier.fillMaxWidth().heightIn(min = 72.dp)
-            .clickable(enabled = last != null, onClick = onChat).padding(horizontal = 28.dp),
-            fontSize = 20.sp, lineHeight = 30.sp, textAlign = TextAlign.Center,
-            maxLines = 4, overflow = TextOverflow.Ellipsis,
-            style = TextStyle(textDirection = TextDirection.Content))
-        Spacer(Modifier.height(20.dp))
-        // Same places in both languages, as in the design.
-        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-            Row(Modifier.fillMaxWidth().padding(bottom = 24.dp),
-                Arrangement.spacedBy(32.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
-                DarkButton(Glyph.KEYBOARD, t("اكتب", "Type"), onChat)
-                MicButton(state == VoiceState.LISTENING, size = 84.dp, onClick = onMic)
-                DarkButton(Glyph.GEAR, t("الإعدادات", "Settings"), onSettings)
+    private fun ChatHeader(arabic: Boolean, onSettings: () -> Unit) {
+        Box(Modifier.fillMaxWidth().padding(8.dp, 8.dp)) {
+            Box(Modifier.align(AbsoluteAlignment.CenterRight)) {
+                LineIcon(Glyph.GEAR, if (arabic) "الإعدادات" else "Settings", onSettings)
+            }
+            Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (arabic) "إينول" else "Enol", fontWeight = FontWeight.Bold, fontSize = 24.sp)
+                    Spacer(Modifier.width(10.dp))
+                    OrbStill(Modifier.size(32.dp))
+                }
+                if (Look.showEmail && Look.email.isNotBlank())
+                    Text("\u2066${Look.email}\u2069", color = Soft, fontSize = 12.sp)
             }
         }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Hair))
     }
 
     /** Back arrow, centered title and a divider. */
     @Composable
-    private fun Header(title: String, orb: Boolean, onBack: () -> Unit) {
+    private fun Header(title: String, onBack: () -> Unit) {
         Box(Modifier.fillMaxWidth().padding(8.dp, 8.dp)) {
             Box(Modifier.align(AbsoluteAlignment.CenterLeft)) {
                 LineIcon(Glyph.BACK, "Back", onBack)
             }
-            Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically) {
-                Text(title, fontWeight = FontWeight.Bold, fontSize = 24.sp)
-                if (orb) {
-                    Spacer(Modifier.width(10.dp))
-                    OrbStill(Modifier.size(32.dp))
-                }
-            }
+            Text(title, Modifier.align(Alignment.Center), fontWeight = FontWeight.Bold, fontSize = 24.sp)
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(Hair))
     }
@@ -313,13 +270,30 @@ class MainActivity : ComponentActivity() {
         fun send(text: String) = assistant.submit(text)
 
         Column(Modifier.fillMaxSize()) {
-            Messages(arabic, Modifier.weight(1f).fillMaxWidth(), onSwitch,
-                onRegenerate = { assistant.regenerate() }, onMic = onMic)
+            val active = state != VoiceState.IDLE
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                Messages(arabic, Modifier.fillMaxSize(), onSwitch,
+                    onRegenerate = { assistant.regenerate() }, onMic = onMic)
+                // A new chat greets with the big orb; it hands over to the voice stage.
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = ChatStore.messages.isEmpty() && !active,
+                    modifier = Modifier.fillMaxSize(),
+                    enter = if (Look.animate) fadeIn() + scaleIn(initialScale = .8f) else EnterTransition.None,
+                    exit = if (Look.animate) fadeOut() + scaleOut(targetScale = .6f) else ExitTransition.None) {
+                    Column(Modifier.fillMaxSize(), Arrangement.Center, Alignment.CenterHorizontally) {
+                        Emblem(state, Modifier.size(220.dp))
+                        Text(t("احكي، أنا سامعك", "Speak, I'm listening"), fontSize = 20.sp)
+                    }
+                }
+            }
 
-            AnimatedVisibility(visible = state == VoiceState.LISTENING,
-                enter = if (Look.animate) fadeIn() + expandVertically() else EnterTransition.None,
-                exit = if (Look.animate) fadeOut() + shrinkVertically() else ExitTransition.None) {
-                VoiceWave(Modifier.padding(horizontal = 24.dp, vertical = 4.dp))
+            AnimatedVisibility(visible = active,
+                enter = if (Look.animate) fadeIn(tween(250)) +
+                    expandVertically(spring(dampingRatio = .75f, stiffness = Spring.StiffnessMediumLow))
+                else EnterTransition.None,
+                exit = if (Look.animate) fadeOut(tween(200)) + shrinkVertically(tween(300))
+                else ExitTransition.None) {
+                VoiceStage(state, Modifier.fillMaxWidth().height(230.dp))
             }
 
             val direction = LocalLayoutDirection.current
@@ -363,6 +337,13 @@ private fun Messages(
         if (messages.isNotEmpty()) {
             val target = messages.size - 1 + if (ChatStore.busy > 0) 1 else 0
             if (Look.animate) list.animateScrollToItem(target) else list.scrollToItem(target)
+        }
+    }
+    // Keep the last message visible while the voice stage opens and shrinks the list.
+    LaunchedEffect(list) {
+        snapshotFlow { list.layoutInfo.viewportSize.height }.collect {
+            val end = list.layoutInfo.totalItemsCount - 1
+            if (end >= 0) list.scrollToItem(end)
         }
     }
     LazyColumn(modifier, list, contentPadding = PaddingValues(14.dp, 10.dp),
