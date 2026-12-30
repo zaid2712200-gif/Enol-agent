@@ -297,7 +297,7 @@ private fun ChatHistoryCard(arabic: Boolean) {
             ChatStore.newConversation()
             refresh++
         }
-        val chats = ChatStore.conversations.toList()
+        val chats = remember(refresh) { ChatStore.conversations.toList() }
         if (chats.isEmpty()) {
             Text(t("ما في محادثات محفوظة لسه.", "No saved conversations yet."), color = Soft, fontSize = 13.sp)
         } else {
