@@ -37,6 +37,10 @@ class Assistant(context: Context) {
         ChatStore.user(text)
         ChatStore.feel(null)
         val arabic = hasArabic(text)
+        Agent.task(text)?.let { task ->
+            finish(Answer(Agent.start(context, task), acted = true), onAnswer)
+            return
+        }
         val command = CommandParser.parse(text)
         var outcome = router.run(command)
         if (outcome == null && command == Command.Unknown) outcome = router.openApp(text, exact = true)

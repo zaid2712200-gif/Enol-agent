@@ -29,5 +29,12 @@
     </activity>
     <service android:name=".OverlayService" android:exported="false"
         android:foregroundServiceType="microphone"/>
+    <service android:name=".ControlService" android:exported="true" android:label="Enol"
+        android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+      <intent-filter>
+        <action android:name="android.accessibilityservice.AccessibilityService"/>
+      </intent-filter>
+      <meta-data android:name="android.accessibilityservice" android:resource="@xml/enol_access"/>
+    </service>
   </application>
 </manifest>
